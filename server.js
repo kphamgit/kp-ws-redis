@@ -413,7 +413,7 @@ user_name: 'student1'
           } //video_segment_number
           else if (message_type === "chat" || message_type === "video_segment_number") {
             // Broadcast chat message to all connected clients
-            //console.log("receive ", parsedMsg.message_type, ". Broadcasting chat message to all clients.", "message content: ", parsedMsg.content);
+            // console.log("receive ", parsedMsg.message_type, ". Broadcasting chat/video_segment_number message to all clients.", "message content: ", parsedMsg.content);
             wss.clients.forEach((client) => {
               if (client.readyState === WebSocket.OPEN) {
                 client.send(JSON.stringify({
