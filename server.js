@@ -420,6 +420,7 @@ user_name: 'student1'
                   message_type: parsedMsg.message_type,
                   content: parsedMsg.content,
                   user_name: parsedMsg.user_name,
+                  audio_url: parsedMsg.audio_url, // pass the voice-answer S3 url through to the teacher
                 }));
               }
             });
