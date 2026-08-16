@@ -411,8 +411,8 @@ user_name: 'student1'
           else if (message_type === "disconnect_user") {
 
           } //video_segment_number
-          else if (message_type === "chat" || message_type === "video_segment_number") {
-            // Broadcast chat message to all connected clients
+          else if (message_type === "chat" || message_type === "video_segment_number" || message_type === "live_image" || message_type === "live_video" || message_type === "live_text") {
+            // Broadcast chat / video-segment / live-image / live-video message to all connected clients
             // console.log("receive ", parsedMsg.message_type, ". Broadcasting chat/video_segment_number message to all clients.", "message content: ", parsedMsg.content);
             wss.clients.forEach((client) => {
               if (client.readyState === WebSocket.OPEN) {
@@ -421,6 +421,7 @@ user_name: 'student1'
                   content: parsedMsg.content,
                   user_name: parsedMsg.user_name,
                   audio_url: parsedMsg.audio_url, // pass the voice-answer S3 url through to the teacher
+                  marked_words: parsedMsg.marked_words, // live_text: teacher's marked words (index+text+pos+lemma)
                 }));
               }
             });
