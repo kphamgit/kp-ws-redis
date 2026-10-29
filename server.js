@@ -247,6 +247,20 @@ function converter(inputData) {
 // Create two Redis clients: one for subscribing and one for publishing/other commands
 //console.log("Connecting to Redis at: ", REDIS_URL);
 
+// ---- Chat history -------------------------------------------------------------------------
+// Every "chat" message is kept in a Redis list so a client can get the conversation back when
+// its chat box reopens (or after a page reload). Only the last CHAT_HISTORY_MAX messages are
+// kept, and the list expires CHAT_HISTORY_TTL_SECONDS after the last chat message.
+const CHAT_HISTORY_KEY = "chat_history";
+const CHAT_HISTORY_MAX = 200;
+const CHAT_HISTORY_TTL_SECONDS = 24 * 60 * 60;
+let chatMessageCounter = 0;
+
+// The same visibility rule the clients use for live chat: the teacher sees everything; a
+// student sees only the teacher's messages and their own.
+const chatVisibleTo = (viewer, msg) =>
+  viewer === "teacher" || msg.user_name === "teacher" || msg.user_name === viewer;
+
 // Detect dead connections (e.g. client's network dropped without a clean TCP close)
 // using the native WebSocket ping/pong protocol, since ws.on("close") never fires for those.
 function heartbeat() {
@@ -412,12 +426,37 @@ user_name: 'student1'
 
           } //video_segment_number
           else if (message_type === "chat" || message_type === "video_segment_number" || message_type === "live_image" || message_type === "live_video" || message_type === "live_text") {
+            // Chat messages get an id + timestamp and are saved to the chat history (before the
+            // broadcast, so a history request can never miss a message that was already sent).
+            let chatId, chatTimestamp;
+            if (message_type === "chat") {
+              chatId = `${Date.now()}-${++chatMessageCounter}`;
+              chatTimestamp = new Date().toISOString();
+              const stored = {
+                id: chatId,
+                timestamp: chatTimestamp,
+                content: parsedMsg.content,
+                user_name: parsedMsg.user_name,
+                audio_url: parsedMsg.audio_url,
+                voice: parsedMsg.voice,
+                no_audio: parsedMsg.no_audio,
+              };
+              try {
+                await redis.rpush(CHAT_HISTORY_KEY, JSON.stringify(stored));
+                await redis.ltrim(CHAT_HISTORY_KEY, -CHAT_HISTORY_MAX, -1);
+                await redis.expire(CHAT_HISTORY_KEY, CHAT_HISTORY_TTL_SECONDS);
+              } catch (err) {
+                console.error("Failed to save chat message to history: ", err); // still broadcast it
+              }
+            }
             // Broadcast chat / video-segment / live-image / live-video message to all connected clients
             // console.log("receive ", parsedMsg.message_type, ". Broadcasting chat/video_segment_number message to all clients.", "message content: ", parsedMsg.content);
             wss.clients.forEach((client) => {
               if (client.readyState === WebSocket.OPEN) {
                 client.send(JSON.stringify({
                   message_type: parsedMsg.message_type,
+                  id: chatId,               // chat only: lets clients de-duplicate against the history
+                  timestamp: chatTimestamp, // chat only
                   content: parsedMsg.content,
                   user_name: parsedMsg.user_name,
                   audio_url: parsedMsg.audio_url, // pass the voice-answer S3 url through to the teacher
@@ -427,6 +466,21 @@ user_name: 'student1'
                 }));
               }
             });
+          }
+          else if (message_type === "GET_CHAT_HISTORY") {
+            // Reply to this client only, with the stored chat messages it is allowed to see.
+            let history = [];
+            try {
+              const raw = await redis.lrange(CHAT_HISTORY_KEY, 0, -1);
+              history = raw.map((m) => JSON.parse(m)).filter((m) => chatVisibleTo(ws.user_name, m));
+            } catch (err) {
+              console.error("Failed to read chat history: ", err);
+            }
+            ws.send(JSON.stringify({
+              message_type: "chat_history",
+              content: history,
+              user_name: ws.user_name,
+            }));
           }
           else if (message_type === "student_acknowleged_live_question_number") {
             //console.log("Received student_acknowleged_live_question_number from ", parsedMsg.user_name, " for question number ", parsedMsg.content);
@@ -525,6 +579,7 @@ user_name: 'student1'
               // clear live_quiz_id and live_question_number from Redis as well, 
               await redis.call('DEL', 'live_quiz_id');
               await redis.call('DEL', 'live_question_number');
+              await redis.call('DEL', CHAT_HISTORY_KEY);
           }
 
         } catch (e) {
