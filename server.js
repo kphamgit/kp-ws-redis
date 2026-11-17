@@ -185,6 +185,16 @@ subscriber.on("message", async (channel, message) => {
       //console.log(" ALL user records AFTER updating live_question_number for user ", user_name, "is: ", userRecords);
 
     }
+    if (parsedMessage.message_type === "shadowing_result") {
+      // A student's shadowing score (published by Django's shadowing_assess): teacher only,
+      // so it must not fall through to the broadcast below.
+      wss.clients.forEach((client) => {
+        if (client.readyState === WebSocket.OPEN && client.user_name === "teacher") {
+          client.send(message);
+        }
+      });
+      return;
+    }
     if (parsedMessage.message_type === "recording_received") {
       //const s3_key = parsedMessage.content;
       // only send to the teacher, 
