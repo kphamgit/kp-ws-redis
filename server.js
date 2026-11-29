@@ -449,7 +449,6 @@ user_name: 'student1'
                 user_name: parsedMsg.user_name,
                 audio_url: parsedMsg.audio_url,
                 voice: parsedMsg.voice,
-                no_audio: parsedMsg.no_audio,
               };
               try {
                 await redis.rpush(CHAT_HISTORY_KEY, JSON.stringify(stored));
@@ -472,7 +471,6 @@ user_name: 'student1'
                   audio_url: parsedMsg.audio_url, // pass the voice-answer S3 url through to the teacher
                   marked_words: parsedMsg.marked_words, // live_text: teacher's marked words (index+text+pos+lemma)
                   voice: parsedMsg.voice, // SR prompts: the Neural2 voice the teacher chose for TTS playback
-                  no_audio: parsedMsg.no_audio, // SR prompts: "SR No Audio" — student gets no TTS (mic still on)
                 }));
               }
             });
