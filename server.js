@@ -87,6 +87,10 @@ subscriber.on("message", async (channel, message) => {
     if( parsedMessage.message_type === "live_quiz_id") {
       // kpham: note that live_quiz_is HAD BEEN saved to Redis store by Django before publishing the live_quiz_id message to Redis channel, so we can safely retrieve it here if needed.
       //console.log("Received live_quiz_id notification from Redis. ", parsedMessage);
+      if (parsedMessage.target_group) {
+        await sendToGroup(message, parsedMessage.target_group); // that group's quiz only
+        return;
+      }
     }
     if (parsedMessage.message_type === "live_question_number") {
       // console.log("Received live_question_number notification from Redis. ", parsedMessage, " current connection belongs to:", );
@@ -95,6 +99,10 @@ subscriber.on("message", async (channel, message) => {
       const target_user_name = parsedMessage.target_user_name;
       // clear field live_question_number for the target user in Redis,
       // if target_user_name is "everybody", it means the live question is sent to all users, 
+      if (target_user_name === "everybody" && parsedMessage.target_group) {
+        await sendToGroup(message, parsedMessage.target_group); // everybody in that group
+        return;
+      }
       if (target_user_name === "everybody") {
         //console.log("live_question_number message is targeted to everybody. Sending the message to all connected clients.");
         wss.clients.forEach((client) => {
@@ -185,9 +193,34 @@ subscriber.on("message", async (channel, message) => {
       //console.log(" ALL user records AFTER updating live_question_number for user ", user_name, "is: ", userRecords);
 
     }
-    if (parsedMessage.message_type === "shadowing_result") {
-      // A student's shadowing score (published by Django's shadowing_assess): teacher only,
-      // so it must not fall through to the broadcast below.
+    if (parsedMessage.message_type === "force_logout") {
+      // The teacher's Logout button (Django's force_logout_user, which has already revoked the
+      // student's tokens): tell that student's tabs, which log themselves out, then close their
+      // connections. Closing runs the usual ws.on("close") handling: "user_disconnected" to the
+      // others (the teacher's list drops the student) and the Redis user record removed.
+      const target = parsedMessage.target_user_name;
+      let connected = false;
+      wss.clients.forEach((client) => {
+        if (target && client.user_name === target) {
+          connected = true;
+          if (client.readyState === WebSocket.OPEN) client.send(message);
+          // A moment for the message to arrive before the socket goes.
+          setTimeout(() => client.close(4001, "Logged out by the teacher"), 500);
+        }
+      });
+      if (target && !connected) {
+        // Not connected (a stale entry in the list): clear it the way a close would.
+        await redis.call('JSON.DEL', `user:${target}`).catch((err) => console.error(`Failed to remove user ${target} from Redis: `, err));
+        const userLeftMessage = JSON.stringify({ message_type: "user_disconnected", user_name: target });
+        wss.clients.forEach((client) => {
+          if (client.readyState === WebSocket.OPEN) client.send(userLeftMessage);
+        });
+      }
+      return; // only for that student, not broadcast
+    }
+    if (parsedMessage.message_type === "shadowing_result" || parsedMessage.message_type === "phonics_result") {
+      // A student's shadowing score (published by Django's shadowing_assess) or handed-in phonics
+      // take (Django's phonics_submit): teacher only, so it must not fall through to the broadcast below.
       wss.clients.forEach((client) => {
         if (client.readyState === WebSocket.OPEN && client.user_name === "teacher") {
           client.send(message);
@@ -270,6 +303,57 @@ let chatMessageCounter = 0;
 // student sees only the teacher's messages and their own.
 const chatVisibleTo = (viewer, msg) =>
   viewer === "teacher" || msg.user_name === "teacher" || msg.user_name === viewer;
+
+// ---- Groups ---------------------------------------------------------------------------------
+// Each group of students (Django's api.models.Group) can run its own live quiz. Django keeps the
+// hash USER_GROUP_KEY (username -> group key: the group's id, or NO_GROUP) up to date (see
+// django-no-redis api/live_groups.py), and a message for one group carries target_group: it goes
+// to that group's members and the teacher only. A group's quiz state is in live_quiz_id:<group key>
+// and live_question_number:<group key>. Messages without target_group work as before (everybody).
+const USER_GROUP_KEY = "user_group";
+const NO_GROUP = "none";
+const isTeacher = (userName) => userName === "teacher";
+
+async function userGroups() {
+  try {
+    return (await redis.hgetall(USER_GROUP_KEY)) || {};
+  } catch (err) {
+    console.error("Failed to read user groups: ", err);
+    return {};
+  }
+}
+
+const groupOf = (groups, userName) => groups[userName] || NO_GROUP;
+
+// Sends a message string to the teacher and the members of group gk (and to the sender's own
+// connection, when given: another staff account than "teacher" may be running the group's quiz).
+async function sendToGroup(messageString, gk, sender) {
+  const groups = await userGroups();
+  wss.clients.forEach((client) => {
+    if (client.readyState === WebSocket.OPEN &&
+        (client === sender || isTeacher(client.user_name) || groupOf(groups, client.user_name) === gk)) {
+      client.send(messageString);
+    }
+  });
+}
+
+// Every group's live quiz now: {group key: {live_quiz_id, live_question_number}}, for the teacher.
+async function liveQuizzesByGroup() {
+  const result = {};
+  try {
+    const keys = await redis.keys("live_quiz_id:*");
+    for (const key of keys) {
+      const gk = key.slice("live_quiz_id:".length);
+      result[gk] = {
+        live_quiz_id: await redis.get(key),
+        live_question_number: (await redis.get(`live_question_number:${gk}`)) ?? 0,
+      };
+    }
+  } catch (err) {
+    console.error("Failed to read the groups' live quizzes: ", err);
+  }
+  return result;
+}
 
 // Detect dead connections (e.g. client's network dropped without a clean TCP close)
 // using the native WebSocket ping/pong protocol, since ws.on("close") never fires for those.
@@ -374,8 +458,11 @@ wss.on("connection", async (ws, req) => {
     const otherConnectedUsers = userRecords.filter(user => user.name !== user_name);
     // console.log(`List of other connected users (excluding the newly connected user ${user_name}) for welcome message: `, otherConnectedUsers);
     // retrieve live_quiz_id from Redis (if any) and include it in the welcome message, so that client can update its UI accordingly if a live quiz is already in progress when the user connects
-    const live_quiz_id = await redis.call('GET', 'live_quiz_id');
-    const live_question_number = await redis.call('GET', 'live_question_number');
+    // The user's group's live quiz (see Groups above), else the one for everybody (old way).
+    const userGroupKey = groupOf(await userGroups(), user_name);
+    const groupQuizId = await redis.call('GET', `live_quiz_id:${userGroupKey}`);
+    const live_question_number = await redis.call('GET', groupQuizId ? `live_question_number:${userGroupKey}` : 'live_question_number');
+    const live_quiz_id = groupQuizId ?? (await redis.call('GET', 'live_quiz_id'));
     // if live_question_number is null (e.g., no live quiz has started yet), set it to 0 in the welcome message, so that client can handle it accordingly in the UI (e.g., show "No question yet" or something like that)
     const live_question_number_for_message = live_question_number === null ? 0 : live_question_number;
     //console.log(`User ${user_name} connected. Sending welcome message with current live_quiz_id: ${live_quiz_id} and list of other connected users: `, userRecords);
@@ -387,6 +474,8 @@ wss.on("connection", async (ws, req) => {
       live_quiz_id: live_quiz_id, // include current live_quiz_id in the welcome message, so that client can update its UI accordingly if a live quiz is already in progress
       live_question_number: live_question_number_for_message, // include current live_question_number in the welcome message, 
       // so that client can update its UI accordingly if a live quiz is already in progress and a question has been sent out
+      // the teacher: every group's live quiz, for the group tabs of the control panel
+      live_quizzes: isTeacher(user_name) ? await liveQuizzesByGroup() : undefined,
     });
   
     //console.log(`Sending welcome message to user ${user_name}: `, welcomeMessage);
@@ -438,6 +527,11 @@ user_name: 'student1'
           else if (message_type === "chat" || message_type === "video_segment_number" || message_type === "live_image" || message_type === "live_video" || message_type === "live_text") {
             // Chat messages get an id + timestamp and are saved to the chat history (before the
             // broadcast, so a history request can never miss a message that was already sent).
+            // The group it's for: the one picked in the control panel (target_group), else the
+            // sender's own group. undefined (the teacher without a group picked): everybody, as before.
+            const targetGroup = parsedMsg.target_group ?? (isTeacher(parsedMsg.user_name)
+              ? undefined
+              : groupOf(await userGroups(), parsedMsg.user_name));
             let chatId, chatTimestamp;
             if (message_type === "chat") {
               chatId = `${Date.now()}-${++chatMessageCounter}`;
@@ -449,6 +543,7 @@ user_name: 'student1'
                 user_name: parsedMsg.user_name,
                 audio_url: parsedMsg.audio_url,
                 voice: parsedMsg.voice,
+                group: targetGroup ?? null, // null: for everybody
               };
               try {
                 await redis.rpush(CHAT_HISTORY_KEY, JSON.stringify(stored));
@@ -460,27 +555,34 @@ user_name: 'student1'
             }
             // Broadcast chat / video-segment / live-image / live-video message to all connected clients
             // console.log("receive ", parsedMsg.message_type, ". Broadcasting chat/video_segment_number message to all clients.", "message content: ", parsedMsg.content);
-            wss.clients.forEach((client) => {
-              if (client.readyState === WebSocket.OPEN) {
-                client.send(JSON.stringify({
-                  message_type: parsedMsg.message_type,
-                  id: chatId,               // chat only: lets clients de-duplicate against the history
-                  timestamp: chatTimestamp, // chat only
-                  content: parsedMsg.content,
-                  user_name: parsedMsg.user_name,
-                  audio_url: parsedMsg.audio_url, // pass the voice-answer S3 url through to the teacher
-                  marked_words: parsedMsg.marked_words, // live_text: teacher's marked words (index+text+pos+lemma)
-                  voice: parsedMsg.voice, // SR prompts: the Neural2 voice the teacher chose for TTS playback
-                }));
-              }
+            const outgoing = JSON.stringify({
+              message_type: parsedMsg.message_type,
+              id: chatId,               // chat only: lets clients de-duplicate against the history
+              timestamp: chatTimestamp, // chat only
+              content: parsedMsg.content,
+              user_name: parsedMsg.user_name,
+              audio_url: parsedMsg.audio_url, // pass the voice-answer S3 url through to the teacher
+              marked_words: parsedMsg.marked_words, // live_text: teacher's marked words (index+text+pos+lemma)
+              voice: parsedMsg.voice, // SR prompts: the Neural2 voice the teacher chose for TTS playback
+              target_group: targetGroup,
             });
+            if (targetGroup) {
+              await sendToGroup(outgoing, targetGroup, ws);
+            } else {
+              wss.clients.forEach((client) => {
+                if (client.readyState === WebSocket.OPEN) client.send(outgoing);
+              });
+            }
           }
           else if (message_type === "GET_CHAT_HISTORY") {
             // Reply to this client only, with the stored chat messages it is allowed to see.
             let history = [];
             try {
               const raw = await redis.lrange(CHAT_HISTORY_KEY, 0, -1);
-              history = raw.map((m) => JSON.parse(m)).filter((m) => chatVisibleTo(ws.user_name, m));
+              // A student also sees only their group's messages (and the ones for everybody).
+              const myGroup = groupOf(await userGroups(), ws.user_name);
+              history = raw.map((m) => JSON.parse(m)).filter((m) => chatVisibleTo(ws.user_name, m) &&
+                (isTeacher(ws.user_name) || m.group == null || m.group === myGroup));
             } catch (err) {
               console.error("Failed to read chat history: ", err);
             }
@@ -496,6 +598,21 @@ user_name: 'student1'
 
           }
           //terminate_live_quiz
+          else if (message_type === "terminate_live_quiz" && parsedMsg.target_group) {
+            // One group's quiz: clear its state and tell that group (and the teacher).
+            const gk = parsedMsg.target_group;
+            await redis.call('DEL', `live_quiz_id:${gk}`);
+            await redis.call('DEL', `live_question_number:${gk}`);
+            const groups = await userGroups();
+            await sendToGroup(JSON.stringify({
+              message_type: "live_quiz_terminated",
+              content: null,
+              user_name: parsedMsg.user_name,
+              target_group: gk,
+              // whose scores to clear: the other groups' quizzes go on
+              target_users: [...wss.clients].map((c) => c.user_name).filter((n) => groupOf(groups, n) === gk),
+            }), gk, ws);
+          }
           else if (message_type === "terminate_live_quiz") {
             // broadcast terminate_live_quiz message to all connected clients
             // use JSON.DEL to remove live_quiz_id and live_question_number from Redis, so that when a new user connects after the quiz is terminated, they won't get outdated live_quiz_id and live_question_number in the welcome message
@@ -588,6 +705,9 @@ user_name: 'student1'
               await redis.call('DEL', 'live_quiz_id');
               await redis.call('DEL', 'live_question_number');
               await redis.call('DEL', CHAT_HISTORY_KEY);
+              // and every group's live quiz
+              const groupKeys = [...await redis.keys('live_quiz_id:*'), ...await redis.keys('live_question_number:*')];
+              if (groupKeys.length > 0) await redis.del(...groupKeys);
           }
 
         } catch (e) {
