@@ -541,8 +541,6 @@ user_name: 'student1'
                 timestamp: chatTimestamp,
                 content: parsedMsg.content,
                 user_name: parsedMsg.user_name,
-                audio_url: parsedMsg.audio_url,
-                voice: parsedMsg.voice,
                 group: targetGroup ?? null, // null: for everybody
               };
               try {
@@ -561,9 +559,7 @@ user_name: 'student1'
               timestamp: chatTimestamp, // chat only
               content: parsedMsg.content,
               user_name: parsedMsg.user_name,
-              audio_url: parsedMsg.audio_url, // pass the voice-answer S3 url through to the teacher
               marked_words: parsedMsg.marked_words, // live_text: teacher's marked words (index+text+pos+lemma)
-              voice: parsedMsg.voice, // SR prompts: the Neural2 voice the teacher chose for TTS playback
               target_group: targetGroup,
             });
             if (targetGroup) {
