@@ -524,7 +524,7 @@ user_name: 'student1'
           else if (message_type === "disconnect_user") {
 
           } //video_segment_number
-          else if (message_type === "chat" || message_type === "video_segment_number" || message_type === "live_image" || message_type === "live_video" || message_type === "live_text") {
+          else if (message_type === "chat" || message_type === "video_segment_number" || message_type === "live_image" || message_type === "live_video" || message_type === "live_audio" || message_type === "live_text") {
             // Chat messages get an id + timestamp and are saved to the chat history (before the
             // broadcast, so a history request can never miss a message that was already sent).
             // The group it's for: the one picked in the control panel (target_group), else the
