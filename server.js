@@ -128,7 +128,6 @@ subscriber.on("message", async (channel, message) => {
       }
       // so we need to clear live_question_number for all users in Redis
     }
-    //recording_received
     if (parsedMessage.message_type === "live_score") {
       //console.log("Received live_score notification from Redis. ", parsedMessage);
       // kpham: note that live_score HAD BEEN saved to Redis store by Django before publishing the live_score message to Redis channel, so we can safely retrieve it here if needed.
@@ -218,31 +217,17 @@ subscriber.on("message", async (channel, message) => {
       }
       return; // only for that student, not broadcast
     }
-    if (parsedMessage.message_type === "shadowing_result" || parsedMessage.message_type === "phonics_result") {
-      // A student's shadowing score (published by Django's shadowing_assess) or handed-in phonics
-      // take (Django's phonics_submit): teacher only, so it must not fall through to the broadcast below.
+    if (parsedMessage.message_type === "shadowing_result" || parsedMessage.message_type === "phonics_result"
+        || parsedMessage.message_type === "playground_voice") {
+      // A student's shadowing score (published by Django's shadowing_assess), handed-in phonics
+      // take (Django's phonics_submit) or Playground recording (Django's playground_voice): teacher
+      // only, so it must not fall through to the broadcast below.
       wss.clients.forEach((client) => {
         if (client.readyState === WebSocket.OPEN && client.user_name === "teacher") {
           client.send(message);
         }
       });
       return;
-    }
-    if (parsedMessage.message_type === "recording_received") {
-      //const s3_key = parsedMessage.content;
-      // only send to the teacher, 
-        wss.clients.forEach((client) => {
-            if (client.readyState === WebSocket.OPEN ) {
-              //console.log(`Checking client ${client.user_name} for recording_received message. `);
-              if (client.user_name === "teacher") {
-                client.send(message); // send the original message string to the teacher, since they can parse it as JSON themselves if needed
-              }
-            }
-            else {
-              console.log(`Client ${client.user_name} is not open. Cannot send recording_received message to this client.`);
-            }
-          });
-      //console.log("Received recording_received notification from Redis: ", parsedMessage);
     }
     //if (parsedMessage.message_type === "live_score") {
       //console.log("Received live_score notification from Redis: ", parsedMessage, " question_number: ", parsedMessage.content.live_question_number);
