@@ -218,10 +218,12 @@ subscriber.on("message", async (channel, message) => {
       return; // only for that student, not broadcast
     }
     if (parsedMessage.message_type === "shadowing_result" || parsedMessage.message_type === "phonics_result"
-        || parsedMessage.message_type === "playground_voice") {
+        || parsedMessage.message_type === "playground_voice" || parsedMessage.message_type === "azure_result"
+        || parsedMessage.message_type === "ipa_result") {
       // A student's shadowing score (published by Django's shadowing_assess), handed-in phonics
-      // take (Django's phonics_submit) or Playground recording (Django's playground_voice): teacher
-      // only, so it must not fall through to the broadcast below.
+      // take (Django's phonics_submit), Playground recording (Django's playground_voice), Azure
+      // pronunciation take (Django's azure_pronunciation_submit) or IPA take (Django's ipa_submit):
+      // teacher only, so it must not fall through to the broadcast below.
       wss.clients.forEach((client) => {
         if (client.readyState === WebSocket.OPEN && client.user_name === "teacher") {
           client.send(message);
