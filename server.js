@@ -217,6 +217,17 @@ subscriber.on("message", async (channel, message) => {
       }
       return; // only for that student, not broadcast
     }
+    if (parsedMessage.message_type === "assignment_added") {
+      // The teacher assigned a quiz (Django's assign_quiz): only the students it was given to
+      // (content.users) get it, so their app shows it at once. Not broadcast.
+      const users = (parsedMessage.content && parsedMessage.content.users) || [];
+      wss.clients.forEach((client) => {
+        if (client.readyState === WebSocket.OPEN && users.includes(client.user_name)) {
+          client.send(message);
+        }
+      });
+      return;
+    }
     if (parsedMessage.message_type === "shadowing_result" || parsedMessage.message_type === "phonics_result"
         || parsedMessage.message_type === "playground_voice" || parsedMessage.message_type === "azure_result"
         || parsedMessage.message_type === "ipa_result") {
