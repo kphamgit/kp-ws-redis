@@ -586,6 +586,17 @@ user_name: 'student1'
               user_name: ws.user_name,
             }));
           }
+          else if (message_type === "student_ready_for_question") {
+            // A student in a video live quiz finished watching the segment ("No, I'm ready to
+            // receive questions"): teacher only, for the tick after their name on the scoreboard.
+            // The sender is the connection's own user, not what the message says.
+            const outMsg = JSON.stringify({ message_type: "student_ready_for_question", user_name: ws.user_name, content: parsedMsg.content });
+            wss.clients.forEach((client) => {
+              if (client.readyState === WebSocket.OPEN && isTeacher(client.user_name)) {
+                client.send(outMsg);
+              }
+            });
+          }
           else if (message_type === "student_acknowleged_live_question_number") {
             //console.log("Received student_acknowleged_live_question_number from ", parsedMsg.user_name, " for question number ", parsedMsg.content);
             const key = parsedMsg.user_name + "_live_question_number";
