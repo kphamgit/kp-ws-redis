@@ -33,7 +33,10 @@ const redisOptions = {
   const subscriber = new Redis(redisUrl, options);
   
   redis.on('ready', async () => {
-    console.log(`🚀 Redis connected to: ${redisUrl}`);
+    // Only the host and port: the URL holds the password, which must not go to the logs.
+    let redisHost = 'Redis';
+    try { const u = new URL(redisUrl); redisHost = `${u.hostname}:${u.port}`; } catch { /* keep 'Redis' */ }
+    console.log(`🚀 Redis connected to: ${redisHost}`);
     try {
       await redis.call('FT.CREATE', 'user_idx', 'ON', 'JSON', 'PREFIX', '1', 'user:', 'SCHEMA',
         '$.name', 'AS', 'name', 'TEXT',
