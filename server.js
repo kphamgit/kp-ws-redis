@@ -562,6 +562,7 @@ user_name: 'student1'
               user_name: parsedMsg.user_name,
               marked_words: parsedMsg.marked_words, // live_text: teacher's marked words (index+text+pos+lemma)
               show_listening_tip: parsedMsg.show_listening_tip, // video_segment_number: show the segment's Listening Tip
+              max_rewatches: parsedMsg.max_rewatches, // video_segment_number: how many times students may watch it again
               target_group: targetGroup,
             });
             if (targetGroup) {
