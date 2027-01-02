@@ -561,6 +561,7 @@ user_name: 'student1'
               content: parsedMsg.content,
               user_name: parsedMsg.user_name,
               marked_words: parsedMsg.marked_words, // live_text: teacher's marked words (index+text+pos+lemma)
+              show_listening_tip: parsedMsg.show_listening_tip, // video_segment_number: show the segment's Listening Tip
               target_group: targetGroup,
             });
             if (targetGroup) {
